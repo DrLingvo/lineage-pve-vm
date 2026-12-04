@@ -1,0 +1,73 @@
+name: Build LineageOS (virtio_x86_64 + KernelSU)
+
+on:
+  workflow_dispatch:
+    inputs:
+      lineage_branch:
+        description: LineageOS branch
+        default: lineage-23.2
+      build_variant:
+        description: Build variant
+        type: choice
+        options: [userdebug, user, eng]
+        default: userdebug
+      ksu_ref:
+        description: KernelSU tag or commit
+        default: v3.3.1
+      with_gapps:
+        description: Include MindTheGapps
+        type: boolean
+        default: true
+      gapps_branch:
+        description: MindTheGapps branch (Android 16)
+        default: baklava
+      clean_mode:
+        description: Clean before build
+        type: choice
+        options: [none, installclean, clobber]
+        default: none
+  schedule:
+    # Quarterly refresh (1st day of Jan/Apr/Jul/Oct, 02:17 UTC)
+    - cron: "17 2 1 1,4,7,10 *"
+
+concurrency:
+  group: lineage-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: [self-hosted, linux, x64, lineage]
+    timeout-minutes: 1440
+    env:
+      LINEAGE_BRANCH: ${{ inputs.lineage_branch || 'lineage-23.2' }}
+      BUILD_VARIANT: ${{ inputs.build_variant || 'userdebug' }}
+      KSU_REF: ${{ inputs.ksu_ref || 'v3.3.1' }}
+      WITH_GAPPS: ${{ github.event_name == 'schedule' && 'true' || inputs.with_gapps }}
+      GAPPS_BRANCH: ${{ inputs.gapps_branch || 'baklava' }}
+      CLEAN_MODE: ${{ inputs.clean_mode || 'none' }}
+      PVE_ISO_TARGET: ${{ vars.PVE_ISO_TARGET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync sources
+        run: ./scripts/build.sh sync
+
+      - name: Patch (KernelSU, GApps)
+        run: ./scripts/build.sh patch
+
+      - name: Build
+        run: ./scripts/build.sh build
+
+      - name: Collect artifacts
+        run: ./scripts/build.sh collect
+
+      - name: Upload build info
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-info-${{ github.run_number }}
+          path: |
+            /srv/android/artifacts/latest/build-info.txt
+            /srv/android/artifacts/latest/SHA256SUMS
+            /srv/android/artifacts/latest/manifest-pinned.xml
+          if-no-files-found: ignore
